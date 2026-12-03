@@ -28,13 +28,17 @@ def find_pi_stacking(residues_by_chain: Dict[str, List[Residue]],
     """
     pi_stacking_interactions = []
     
-    # Define aromatic residues and their ring atoms
+    # Define aromatic residues and their ring atoms (proteins + DNA/RNA nucleobases)
+    _purine = [('N9', 'C8', 'N7', 'C5', 'C4'), ('N1', 'C2', 'N3', 'C4', 'C5', 'C6')]
+    _pyrimidine = [('N1', 'C2', 'N3', 'C4', 'C5', 'C6')]
     aromatic_residues = {
         'PHE': [('CG', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ')],  # Phenyl ring
         'TYR': [('CG', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ')],  # Phenyl ring
         'TRP': [('CG', 'CD1', 'NE1', 'CE2', 'CD2'),         # Pyrrole ring
-                ('CE2', 'CD2', 'CE3', 'CZ3', 'CH2', 'CZ2')]  # Benzene ring
-        # HIS rings could be added here
+                ('CE2', 'CD2', 'CE3', 'CZ3', 'CH2', 'CZ2')], # Benzene ring
+        'HIS': [('CG', 'ND1', 'CD2', 'CE1', 'NE2')],
+        'DA': _purine, 'DG': _purine, 'A': _purine, 'G': _purine,
+        'DT': _pyrimidine, 'DC': _pyrimidine, 'U': _pyrimidine, 'C': _pyrimidine,
     }
     
     # Process each pair of chains
@@ -149,12 +153,17 @@ def find_pi_cation(residues_by_chain: Dict[str, List[Residue]],
     """
     pi_cation_interactions = []
     
-    # Define aromatic residues and their ring atoms
+    # Define aromatic residues and their ring atoms (proteins + DNA/RNA nucleobases)
+    _purine = [('N9', 'C8', 'N7', 'C5', 'C4'), ('N1', 'C2', 'N3', 'C4', 'C5', 'C6')]
+    _pyrimidine = [('N1', 'C2', 'N3', 'C4', 'C5', 'C6')]
     aromatic_residues = {
         'PHE': [('CG', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ')],  # Phenyl ring
         'TYR': [('CG', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ')],  # Phenyl ring
         'TRP': [('CG', 'CD1', 'NE1', 'CE2', 'CD2'),         # Pyrrole ring
-                ('CE2', 'CD2', 'CE3', 'CZ3', 'CH2', 'CZ2')]  # Benzene ring
+                ('CE2', 'CD2', 'CE3', 'CZ3', 'CH2', 'CZ2')], # Benzene ring
+        'HIS': [('CG', 'ND1', 'CD2', 'CE1', 'NE2')],
+        'DA': _purine, 'DG': _purine, 'A': _purine, 'G': _purine,
+        'DT': _pyrimidine, 'DC': _pyrimidine, 'U': _pyrimidine, 'C': _pyrimidine,
     }
     
     # Define cationic residues and their cationic atoms

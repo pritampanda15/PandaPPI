@@ -69,9 +69,12 @@ class PandaPPI:
         self._load_structure()
         
     def _load_structure(self):
-        """Load the PDB structure using BioPython."""
+        """Load a PDB or GROMACS GRO structure into BioPython."""
         try:
-            self.structure = self.parser.get_structure('complex', self.pdb_file)
+            if str(self.pdb_file).lower().endswith('.gro'):
+                self.structure = self._load_gro_structure(self.pdb_file)
+            else:
+                self.structure = self.parser.get_structure('complex', self.pdb_file)
             print(f"Successfully loaded structure from {self.pdb_file}")
             
             # If chains are specified, validate they exist
@@ -82,7 +85,142 @@ class PandaPPI:
                         raise ValueError(f"Chain {chain} not found in structure. "
                                         f"Available chains: {', '.join(available_chains)}")
         except Exception as e:
-            raise ValueError(f"Failed to load PDB file: {e}")
+            raise ValueError(f"Failed to load structure file: {e}")
+
+    @staticmethod
+    def _load_gro_structure(gro_file: str) -> Structure:
+        """Parse a GROMACS .gro coordinate file (nm -> Å) with automatic multi-chain segmentation."""
+        _protein = {
+            'ALA', 'ARG', 'ASN', 'ASP', 'CYS', 'GLN', 'GLU', 'GLY', 'HIS', 'ILE',
+            'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL',
+            'HID', 'HIE', 'HIP', 'HSD', 'HSE', 'HSP', 'CYX', 'CYM', 'ASH', 'GLH', 'LYN', 'MSE',
+        }
+        _dna = {'DA', 'DT', 'DG', 'DC', 'DA5', 'DA3', 'DT5', 'DT3', 'DG5', 'DG3', 'DC5', 'DC3',
+                'DAN', 'DTN', 'DGN', 'DCN', 'ADE', 'THY', 'GUA', 'CYT'}
+        _rna = {'A', 'U', 'G', 'C', 'RA', 'RU', 'RG', 'RC', 'RA5', 'RA3', 'RU5', 'RU3',
+                'RG5', 'RG3', 'RC5', 'RC3', 'URA'}
+        _waters = {'HOH', 'WAT', 'SOL', 'TIP3', 'TIP4', 'SPC', 'H2O', 'DOD', 'TIP'}
+        _canon = {
+            'HID': 'HIS', 'HIE': 'HIS', 'HIP': 'HIS', 'HSD': 'HIS', 'HSE': 'HIS', 'HSP': 'HIS',
+            'CYX': 'CYS', 'CYM': 'CYS', 'ASH': 'ASP', 'GLH': 'GLU', 'LYN': 'LYS', 'MSE': 'MET',
+            'DA5': 'DA', 'DA3': 'DA', 'DAN': 'DA', 'ADE': 'DA',
+            'DT5': 'DT', 'DT3': 'DT', 'DTN': 'DT', 'THY': 'DT',
+            'DG5': 'DG', 'DG3': 'DG', 'DGN': 'DG', 'GUA': 'DG',
+            'DC5': 'DC', 'DC3': 'DC', 'DCN': 'DC', 'CYT': 'DC',
+            'RA': 'A', 'RA5': 'A', 'RA3': 'A', 'RU': 'U', 'RU5': 'U', 'RU3': 'U', 'URA': 'U',
+            'RG': 'G', 'RG5': 'G', 'RG3': 'G', 'RC': 'C', 'RC5': 'C', 'RC3': 'C',
+        }
+        pool = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+        with open(gro_file, encoding='utf-8') as fh:
+            lines = fh.readlines()
+        if len(lines) < 3:
+            raise ValueError(f"Empty or truncated GRO file: {gro_file}")
+        natoms = int(lines[1].strip())
+        blocks = []
+        prev_sig = None
+        for idx in range(natoms):
+            line = lines[2 + idx]
+            resnum = int(line[0:5].strip())
+            resname = line[5:10].strip().upper()
+            aname = line[10:15].strip()
+            serial = int(line[15:20].strip()) if line[15:20].strip() else idx + 1
+            coord = np.array([
+                float(line[20:28]) * 10.0,
+                float(line[28:36]) * 10.0,
+                float(line[36:44]) * 10.0,
+            ], dtype=np.float64)
+            sig = (resnum, resname)
+            if sig != prev_sig:
+                kind = ('P' if resname in _protein else
+                        'D' if resname in _dna else
+                        'R' if resname in _rna else
+                        'W' if resname in _waters else 'O')
+                blocks.append({'resnum': resnum, 'resname': resname, 'kind': kind, 'atoms': [], 'bb': {}})
+                prev_sig = sig
+            blk = blocks[-1]
+            blk['atoms'].append((aname, coord, serial))
+            if aname in ('C', 'N', "O3'", 'O3*', 'P'):
+                blk['bb'][aname] = coord
+
+        struct = Structure('complex')
+        model = Model(0)
+        struct.add(model)
+        chains_map: Dict[str, Chain] = {}
+        next_ci = 0
+        cur_cid = None
+        prev_poly = None
+        het_counters: Dict[str, int] = {}
+
+        def _get_chain(cid: str) -> Chain:
+            if cid not in chains_map:
+                ch = Chain(cid)
+                model.add(ch)
+                chains_map[cid] = ch
+            return chains_map[cid]
+
+        for blk in blocks:
+            kind = blk['kind']
+            resname = blk['resname']
+            canon_rn = _canon.get(resname, resname)
+            if kind in ('P', 'D', 'R'):
+                new_chain = prev_poly is None
+                if not new_chain:
+                    if prev_poly['kind'] != kind:
+                        new_chain = True
+                    elif prev_poly['resname'].endswith('3') or resname.endswith('5'):
+                        new_chain = True
+                    elif blk['resnum'] <= prev_poly['resnum'] and not (
+                        prev_poly['resnum'] == 99999 and blk['resnum'] <= 1
+                    ):
+                        new_chain = True
+                    elif kind == 'P' and 'C' in prev_poly['bb'] and 'N' in blk['bb']:
+                        if float(np.linalg.norm(prev_poly['bb']['C'] - blk['bb']['N'])) > 2.5:
+                            new_chain = True
+                    elif kind in ('D', 'R') and ('O3\'' in prev_poly['bb'] or 'O3*' in prev_poly['bb']) and 'P' in blk['bb']:
+                        o3 = prev_poly['bb'].get("O3'", prev_poly['bb'].get('O3*'))
+                        if float(np.linalg.norm(o3 - blk['bb']['P'])) > 2.5:
+                            new_chain = True
+                if new_chain:
+                    cur_cid = pool[next_ci % len(pool)]
+                    next_ci += 1
+                prev_poly = blk
+                ch = _get_chain(cur_cid)
+                res_id = (' ', blk['resnum'], ' ')
+                if res_id in ch:
+                    res_id = (' ', blk['resnum'], chr(65 + len(ch) % 26))
+                res = Residue(res_id, canon_rn, ' ')
+                ch.add(res)
+            else:
+                prev_poly = None
+                cid = 'W' if kind == 'W' else 'Z'
+                ch = _get_chain(cid)
+                het_counters[cid] = het_counters.get(cid, 0) + 1
+                rn_out = 'HOH' if kind == 'W' else canon_rn[:3]
+                res = Residue((f'H_{rn_out}', het_counters[cid], ' '), rn_out, ' ')
+                ch.add(res)
+
+            for aname, coord, serial in blk['atoms']:
+                up = aname.upper()
+                if kind == 'W' and up in ('OW', 'OH2', 'O'):
+                    el, name_out = 'O', 'O'
+                else:
+                    letters = ''.join(c for c in up.lstrip('0123456789') if c.isalpha())
+                    if kind == 'O' and letters[:2] in ('CL', 'BR', 'ZN', 'MG', 'FE', 'CA', 'MN', 'CU', 'CO', 'NI', 'NA', 'CD', 'HG', 'PT'):
+                        el = letters[:2]
+                    elif resname == 'SOD':
+                        el = 'NA'
+                    elif resname == 'CLA':
+                        el = 'CL'
+                    elif resname == 'POT':
+                        el = 'K'
+                    else:
+                        el = letters[:1] or 'C'
+                    name_out = aname
+                atom = Atom(name_out, coord, 0.0, 1.0, ' ', f' {name_out:<3}'[:4], serial, element=el)
+                res.add(atom)
+
+        return struct
     
     def map_interactions(self, distance_cutoff: float = 4.5, include_intrachain: bool = False):
         """

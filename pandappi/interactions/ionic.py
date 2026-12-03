@@ -33,9 +33,13 @@ def find_ionic_interactions(residues_by_chain: Dict[str, List[Residue]],
         'HIS': ['ND1', 'NE2']  # His can be charged depending on pH
     }
     
+    _phos = ['OP1', 'OP2', 'O1P', 'O2P']
     neg_charged_residues = {
         'ASP': ['OD1', 'OD2'],
-        'GLU': ['OE1', 'OE2']
+        'GLU': ['OE1', 'OE2'],
+        # DNA/RNA negatively charged phosphate backbone oxygens
+        'DA': _phos, 'DT': _phos, 'DG': _phos, 'DC': _phos,
+        'A': _phos, 'U': _phos, 'G': _phos, 'C': _phos,
     }
     
     # Process each pair of chains

@@ -175,3 +175,7 @@ cython_debug/
 
 .DS_Store
 brag-output/
+pandappi/bin/
+rust/*/target/
+examples_md/
+

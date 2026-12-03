@@ -1,0 +1,19 @@
+[package]
+name = "pandappi-engine"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance Rust GROMACS XTC trajectory & spatial-hash PPI interaction engine for PandaPPI"
+license = "MIT"
+
+[lib]
+name = "pandappi_engine"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "pandappi-engine"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

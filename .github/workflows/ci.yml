@@ -28,6 +28,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust unit tests & release build
+        run: |
+          cargo test --manifest-path rust/pandappi-engine/Cargo.toml
+          cargo build --release --manifest-path rust/pandappi-engine/Cargo.toml
       - run: pip install -e ".[test]"
       - run: pytest -q
       - name: CLI runs end to end

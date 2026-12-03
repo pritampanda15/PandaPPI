@@ -1,0 +1,4 @@
+include LICENSE README.md pyproject.toml
+recursive-include rust/pandappi-engine Cargo.toml Cargo.lock
+recursive-include rust/pandappi-engine/src *.rs
+prune pandappi/bin

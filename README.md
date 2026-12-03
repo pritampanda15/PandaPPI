@@ -30,6 +30,7 @@ pandappi complex.pdb --all-outputs -o results
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Outputs](#outputs)
+- [MD Trajectories (Rust GROMACS XTC Engine)](#md-trajectories-rust-gromacs-xtc-engine)
 - [Python API](#python-api)
 - [Interaction types](#interaction-types)
 - [Command-line reference](#command-line-reference)
@@ -141,6 +142,47 @@ The interaction table has one row per contact:
 | Interaction_Type | Chain1 | Residue1 | Atom1 | Chain2 | Residue2 | Atom2 | Distance_Å |
 |---|---|---|---|---|---|---|---|
 | Hydrogen bond | H | TYR 99 | OH | W | GLN 87 | O | 2.63 |
+
+## MD Trajectories (Rust GROMACS XTC Engine)
+
+PandaPPI includes a zero-dependency **Rust GROMACS XTC trajectory reader and spatial-hash PPI engine** (`pandappi-engine`, implementing the exact XDR / `xdrfile` 3dfcoord XTC & XTC64 codec with multi-core parallelism). It analyses **protein–protein**, **protein–peptide**, **antibody–antigen**, and **DNA/RNA–protein** MD trajectories directly from `.pdb` or GROMACS `.gro` + `.xtc` files (as well as multi-MODEL PDB ensembles) at thousands of frames per second — with automatic multi-chain segmentation for chainless `.gro` files.
+
+```bash
+# Antibody–antigen MD trajectory with snapshots every 10 ns + animated contact movie
+pandappi 1BJ1.pdb --traj prod.xtc --chains L H V W --every 10ns --movie --outdir ab_md
+
+# DNA–protein GROMACS trajectory (GRO + XTC; auto-segments protein & DNA chains)
+pandappi system.gro --traj md.xtc --every 5ns --interface-report --outdir dna_md
+
+# Protein–peptide trajectory over a specific time window
+pandappi complex.pdb --traj prod.xtc --start 20ns --end 100ns --every 10ns --movie --outdir pep_md
+```
+
+Each trajectory run writes:
+
+- `trajectory_summary.csv` — per-frame contact counts by interaction type and chain-pair interface
+- `interface_occupancy.csv` — persistence (%) and contact statistics per chain pair (`H-W`, `A-N`, etc.)
+- `residue_occupancy.csv` — per-residue contact persistence (%) and dominant interaction types
+- `contact_occupancy.csv` — per residue-pair & interaction-type occupancy and mean distance
+- `trajectory_fingerprints.csv` — ML-ready binary contact matrix across all frames
+- `trajectory_timeline.png` (+ `.pdf`) — Nature-style three-panel overview (top residue occupancy, contact counts over time, per-interface trajectories)
+- `trajectory_occupancy_map_<A>-<B>.png` (+ `.pdf`) — Dynamic 2D Interface Occupancy Map (radial layout for peptides & DNA/RNA strands, two-column layout for protein/antibody pairs)
+- `trajectory_movie_<A>-<B>.gif` (or `.mp4` with `--movie`) — animated 2D contact movie with locked residue seats and live playhead sparkline
+- `snapshots/<label>/<label>.pdb` — compact water-shelled snapshots at `--every` / `--stride` intervals, optionally rendered with any static PandaPPI output flag (`--interface-report`, `--contacts-3d`, `--all-outputs`, etc.)
+
+Python API for trajectories:
+
+```python
+from pandappi import analyze_md_trajectory
+
+res = analyze_md_trajectory(
+    topology_file="system.gro",      # or complex.pdb
+    traj_file="prod.xtc",
+    output_dir="md_results",
+    every="10ns",
+    movie=True,
+)
+```
 
 ## Python API
 

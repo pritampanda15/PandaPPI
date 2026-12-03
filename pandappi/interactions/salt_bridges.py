@@ -26,9 +26,13 @@ def find_salt_bridges(residues_by_chain: Dict[str, List[Residue]],
     salt_bridges = []
     
     # Define acidic and basic residues and their charged atoms
+    _phos = ['OP1', 'OP2', 'O1P', 'O2P']
     acidic_residues = {
         'ASP': ['OD1', 'OD2'],
-        'GLU': ['OE1', 'OE2']
+        'GLU': ['OE1', 'OE2'],
+        # DNA/RNA negatively charged phosphate backbone oxygens
+        'DA': _phos, 'DT': _phos, 'DG': _phos, 'DC': _phos,
+        'A': _phos, 'U': _phos, 'G': _phos, 'C': _phos,
     }
     
     basic_residues = {

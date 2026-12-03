@@ -28,8 +28,8 @@ def find_amide_aromatic_interactions(residues_by_chain: Dict[str, List[Residue]]
     
     # Define amide-containing residues and their amide groups
     amide_residues = {
-        'ASN': [('ND2', 'CG', 'OD1')],   # side chain amide
-        'GLN': [('NE2', 'CD', 'OE1')],   # side chain amide
+        'ASN': [('ND2', 'CG', 'OD1'), ('N', 'C', 'O')],   # side chain + backbone amide
+        'GLN': [('NE2', 'CD', 'OE1'), ('N', 'C', 'O')],   # side chain + backbone amide
         # All residues have backbone amides except PRO
         'ALA': [('N', 'C', 'O')],
         'CYS': [('N', 'C', 'O')],
@@ -42,8 +42,6 @@ def find_amide_aromatic_interactions(residues_by_chain: Dict[str, List[Residue]]
         'LYS': [('N', 'C', 'O')],
         'LEU': [('N', 'C', 'O')],
         'MET': [('N', 'C', 'O')],
-        'ASN': [('N', 'C', 'O')],
-        'GLN': [('N', 'C', 'O')],
         'ARG': [('N', 'C', 'O')],
         'SER': [('N', 'C', 'O')],
         'THR': [('N', 'C', 'O')],
@@ -52,12 +50,17 @@ def find_amide_aromatic_interactions(residues_by_chain: Dict[str, List[Residue]]
         'TYR': [('N', 'C', 'O')]
     }
     
-    # Define aromatic residues and their ring atoms
+    # Define aromatic residues and their ring atoms (proteins + DNA/RNA nucleobases)
+    _purine = [('N9', 'C8', 'N7', 'C5', 'C4'), ('N1', 'C2', 'N3', 'C4', 'C5', 'C6')]
+    _pyrimidine = [('N1', 'C2', 'N3', 'C4', 'C5', 'C6')]
     aromatic_residues = {
         'PHE': [('CG', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ')],  # Phenyl ring
         'TYR': [('CG', 'CD1', 'CD2', 'CE1', 'CE2', 'CZ')],  # Phenyl ring
         'TRP': [('CG', 'CD1', 'NE1', 'CE2', 'CD2'),         # Pyrrole ring
-                ('CE2', 'CD2', 'CE3', 'CZ3', 'CH2', 'CZ2')] # Benzene ring
+                ('CE2', 'CD2', 'CE3', 'CZ3', 'CH2', 'CZ2')], # Benzene ring
+        'HIS': [('CG', 'ND1', 'CD2', 'CE1', 'NE2')],
+        'DA': _purine, 'DG': _purine, 'A': _purine, 'G': _purine,
+        'DT': _pyrimidine, 'DC': _pyrimidine, 'U': _pyrimidine, 'C': _pyrimidine,
     }
     
     # Process each pair of chains

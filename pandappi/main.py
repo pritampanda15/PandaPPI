@@ -1,11 +1,15 @@
 # pandappi/main.py
 """
-Command-line interface for PandaPPI.
+Command-line interface for PandaPPI (static PDB/GRO complexes & Rust-accelerated
+GROMACS XTC MD trajectory / multi-MODEL PDB ensemble analysis).
 """
 
 import argparse
+import os
+import sys
 
 from .core import PandaPPI
+from .trajectory import analyze_md_trajectory
 
 # CLI flag -> (interaction key, help text)
 INTERACTION_FLAGS = {
@@ -30,13 +34,18 @@ STANDARD = ['hydrogen_bonds', 'ionic_interactions', 'hydrophobic_interactions',
             'pi_stacking', 'pi_cation', 'salt_bridges']
 
 
-def main():
-    """Main function for command-line interface."""
-    parser = argparse.ArgumentParser(description='PandaPPI: Comprehensive Protein Interaction Mapper')
-    parser.add_argument('pdb_file', help='Path to PDB file')
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description='PandaPPI: Comprehensive Protein-Protein, Protein-Peptide, '
+                    'Antibody-Antigen & Protein-DNA/RNA Interaction Mapper'
+    )
+    parser.add_argument('pdb_file', help='Path to PDB or GROMACS GRO structure/topology file')
 
     parser.add_argument('--chains', nargs='+', help='Chains to analyze (e.g., A B)')
-    parser.add_argument('--output', '-o', default='pandappi', help='Output file prefix (default: pandappi)')
+    parser.add_argument('--output', '-o', default='pandappi',
+                        help='Output file prefix (default: pandappi)')
+    parser.add_argument('--outdir', '-O', metavar='DIR',
+                        help='Output directory for trajectory mode (default: pandappi_traj)')
     parser.add_argument('--all-outputs', action='store_true',
                         help='Generate everything: reports, interface maps, dashboard, network, 3D view, viewer scripts')
 
@@ -69,7 +78,137 @@ def main():
     for flag, (_, text) in INTERACTION_FLAGS.items():
         types.add_argument(f'--{flag}', action='store_true', help=f'Map {text}')
 
+    traj = parser.add_argument_group('MD Trajectory / Multi-Model Ensemble (Rust XTC Engine)')
+    traj.add_argument('--traj', '-x', metavar='FILE',
+                      help='GROMACS XTC trajectory file (.xtc) to analyse with the input PDB/GRO as topology '
+                           'using PandaPPI\'s parallel Rust spatial-hash engine')
+    traj.add_argument('--every', metavar='INTERVAL',
+                      help='Export snapshots at this simulation time interval, e.g. 1ns, 10ns, 500ps')
+    traj.add_argument('--stride', type=int, default=None, metavar='N',
+                      help='Export every Nth frame/model (also activates Rust engine on multi-MODEL PDB)')
+    traj.add_argument('--start', metavar='TIME',
+                      help='Start of trajectory time window (e.g. 10ns, 5000ps)')
+    traj.add_argument('--end', metavar='TIME',
+                      help='End of trajectory time window (e.g. 100ns, 50000ps)')
+    traj.add_argument('--dt-ps', type=float, default=0.0, metavar='PS',
+                      help='Frame timestep in ps for multi-MODEL PDB without timestamps')
+    traj.add_argument('--water-shell', type=float, default=8.0, metavar='A',
+                      help='Water shell radius (Å) around polar interface atoms in exported snapshots (default: 8.0)')
+    traj.add_argument('--threads', type=int, default=0, metavar='N',
+                      help='Worker threads for the Rust trajectory engine (default: 0 = auto)')
+    traj.add_argument('--include-vdw', action='store_true',
+                      help='Include van der Waals contacts in trajectory mode')
+    traj.add_argument('--water-angle-check', action='store_true',
+                      help='Enforce 71-140° donor-water-acceptor angle filter on water bridges in trajectory mode')
+    traj.add_argument('--no-fingerprints', action='store_true',
+                      help='Skip writing trajectory_fingerprints.csv in trajectory mode')
+    traj.add_argument('--no-timeline', action='store_true',
+                      help='Skip drawing trajectory_timeline.png in trajectory mode')
+    traj.add_argument('--no-occupancy-map', action='store_true',
+                      help='Skip drawing per-interface trajectory_occupancy_map_<A>-<B>.png figures')
+    traj.add_argument('--min-occupancy', type=float, default=10.0, metavar='PCT',
+                      help='Minimum contact occupancy (%%) shown on occupancy maps (default: 10.0)')
+    traj.add_argument('--movie', nargs='?', const=True, default=False, metavar='FILE',
+                      help='Render an animated 2D MD interface movie (.gif or .mp4)')
+    traj.add_argument('--movie-fps', type=int, default=8, metavar='FPS',
+                      help='Frames per second for --movie (default: 8)')
+    traj.add_argument('--movie-frames', type=int, default=80, metavar='N',
+                      help='Maximum frames sampled across the trajectory for --movie (default: 80)')
+    traj.add_argument('--dpi', type=int, default=300,
+                      help='DPI for trajectory figures (default: 300)')
+
+    return parser
+
+
+def _snapshot_modes_from_args(args):
+    if args.all_outputs:
+        return ['all']
+    modes = []
+    if args.html_report:
+        modes.append('html_report')
+    if args.report:
+        modes.append('report')
+    if args.map:
+        modes.append('map')
+    if args.interface_report:
+        modes.append('interface_report')
+    if args.contacts_3d:
+        modes.append('contacts_3d')
+    if args.dashboard:
+        modes.append('dashboard')
+    if args.network:
+        modes.append('network')
+    if args.plot_3d:
+        modes.append('plot_3d')
+    if args.export_vis:
+        modes.append('export_vis')
+    return modes
+
+
+def _run_trajectory_cli(args):
+    if args.traj and not os.path.exists(args.traj):
+        print(f"Error: Trajectory file not found: {args.traj}", file=sys.stderr)
+        return 1
+    outdir = args.outdir or (args.output if args.output != 'pandappi' else 'pandappi_traj')
+    snap_modes = _snapshot_modes_from_args(args)
+
+    res = analyze_md_trajectory(
+        topology_file=args.pdb_file,
+        traj_file=args.traj,
+        output_dir=outdir,
+        chains=args.chains,
+        distance_cutoff=args.distance_cutoff,
+        include_intrachain=args.include_intrachain,
+        include_vdw=args.include_vdw,
+        water_angle_check=args.water_angle_check,
+        every=args.every,
+        stride=args.stride,
+        start=args.start,
+        end=args.end,
+        dt_ps=args.dt_ps,
+        water_shell_a=args.water_shell,
+        threads=args.threads,
+        write_fingerprints=not args.no_fingerprints,
+        write_timeline=not args.no_timeline,
+        write_occupancy_map=not args.no_occupancy_map,
+        min_occupancy=args.min_occupancy,
+        movie=args.movie,
+        movie_fps=args.movie_fps,
+        movie_frames=args.movie_frames,
+        snapshot_outputs=snap_modes,
+        dpi=args.dpi,
+    )
+
+    print(
+        f"Trajectory analysis complete ({res['complex_type']}): "
+        f"{res['n_frames']} frames in {res['elapsed_sec']:.3f}s ({res['frames_per_sec']:.0f} frames/s)"
+    )
+    print(f"  Summary CSV:     {res['summary_csv']}")
+    print(f"  Interfaces CSV:  {res['interface_occupancy_csv']}")
+    print(f"  Residues CSV:    {res['occupancy_csv']}")
+    print(f"  Contacts CSV:    {res['contact_occupancy_csv']}")
+    if res.get('fingerprints_csv'):
+        print(f"  Fingerprints:    {res['fingerprints_csv']}")
+    if res.get('timeline_png'):
+        print(f"  Timeline figure: {res['timeline_png']}")
+    if res.get('occupancy_maps'):
+        print(f"  Occupancy maps:  {len(res['occupancy_maps'])} interface map(s) under {outdir}")
+    if res.get('movie_file'):
+        print(f"  Contact movie:   {res['movie_file']}")
+    if res.get('snapshots'):
+        print(f"  Snapshots:       {len(res['snapshots'])} exported under {os.path.join(outdir, 'snapshots')}")
+    return 0
+
+
+def main():
+    """Main function for command-line interface."""
+    parser = build_parser()
     args = parser.parse_args()
+
+    # Trajectory / multi-model mode triggered by --traj, --every, --stride, or --movie
+    if args.traj or args.every or args.stride is not None or args.movie:
+        return _run_trajectory_cli(args)
+
     prefix = args.output
 
     analyzer = PandaPPI(args.pdb_file, args.chains)
@@ -83,7 +222,7 @@ def main():
 
     if not any(analyzer.interactions.values()):
         print("No interactions found - nothing to write.")
-        return
+        return 0
 
     everything = args.all_outputs
     if args.html_report or everything:
@@ -129,7 +268,8 @@ def main():
         print(f"Statistics saved to {prefix}_stats.txt")
 
     print("Analysis complete!")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

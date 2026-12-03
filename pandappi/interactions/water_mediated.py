@@ -36,20 +36,19 @@ def find_water_mediated_interactions(structure: Structure,
     donors = ['N', 'O', 'S']
     acceptors = ['O', 'N', 'S']
     
-    # Get water molecules (HOH/WAT residues)
+    # Get water molecules (PDB & GROMACS water residues)
+    water_resnames = {'HOH', 'WAT', 'SOL', 'TIP3', 'TIP4', 'SPC', 'H2O', 'DOD', 'TIP'}
     water_molecules = []
     for model in structure:
         for chain in model:
             for residue in chain:
-                if residue.resname in ['HOH', 'WAT']:
-                    try:
-                        # Get oxygen atom of water
-                        o_atom = residue['O']
-                        water_molecules.append(o_atom)
-                    except KeyError:
-                        continue
+                if residue.resname.strip().upper() in water_resnames:
+                    for oname in ('O', 'OW', 'OH2'):
+                        if oname in residue:
+                            water_molecules.append(residue[oname])
+                            break
     
-    # Get potential hydrogen bond atoms from protein residues
+    # Get potential hydrogen bond atoms from protein/nucleic acid residues
     protein_atoms = {}
     for model in structure:
         for chain in model:
@@ -60,7 +59,7 @@ def find_water_mediated_interactions(structure: Structure,
             chain_atoms = []
             for residue in chain:
                 # Skip water and hetero-atoms
-                if residue.resname in ['HOH', 'WAT'] or residue.id[0] != ' ':
+                if residue.resname.strip().upper() in water_resnames or residue.id[0] != ' ':
                     continue
                     
                 for atom in residue:

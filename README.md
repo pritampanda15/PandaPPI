@@ -1,5 +1,14 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/pritampanda15/PandaPPI/main/docs/banner.svg" alt="PandaPPI: map every contact at a protein interface" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pritampanda15/PandaPPI/main/logo/pandappi-logo-dark.svg?v=2.2.0">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/pritampanda15/PandaPPI/main/logo/pandappi-logo.svg?v=2.2.0">
+    <img src="https://raw.githubusercontent.com/pritampanda15/PandaPPI/main/logo/pandappi-logo.svg?v=2.2.0" alt="PandaPPI" width="260">
+  </picture>
+</p>
+
+<p align="center">
+  <b>P</b>rotein <b>AND</b> protein/nucleic-acid/antibody <b>I</b>nterface mapper:
+  static complexes &amp; Rust-accelerated GROMACS MD trajectories in one command.
 </p>
 
 <p align="center">
@@ -167,8 +176,49 @@ Each trajectory run writes:
 - `trajectory_fingerprints.csv` — ML-ready binary contact matrix across all frames
 - `trajectory_timeline.png` (+ `.pdf`) — Nature-style three-panel overview (top residue occupancy, contact counts over time, per-interface trajectories)
 - `trajectory_occupancy_map_<A>-<B>.png` (+ `.pdf`) — Dynamic 2D Interface Occupancy Map (radial layout for peptides & DNA/RNA strands, two-column layout for protein/antibody pairs)
+- `trajectory_occupancy_chord.png` (+ `.html` with `--occupancy-chord`) — Multi-chain occupancy-weighted Circos chord diagram
 - `trajectory_movie_<A>-<B>.gif` (or `.mp4` with `--movie`) — animated 2D contact movie with locked residue seats and live playhead sparkline
+- `trajectory_chord_movie.gif` (or `.mp4` with `--chord-movie`) — animated multi-chain Circos chord movie synced to the trajectory timeline
 - `snapshots/<label>/<label>.pdb` — compact water-shelled snapshots at `--every` / `--stride` intervals, optionally rendered with any static PandaPPI output flag (`--interface-report`, `--contacts-3d`, `--all-outputs`, etc.)
+
+## Extended Publication Figure Styles, Themes & Exporters
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/pritampanda15/PandaPPI/main/docs/pandappi_all_figures.gif" alt="PandaPPI gallery of static and GROMACS MD trajectory figures" width="760">
+</p>
+
+PandaPPI supports 11 additional publication-grade figure styles (PNG at 300 dpi + editable vector PDF, plus offline HTML companions where noted), 5 unified color themes (`default`, `publication`, `colorblind`, `monochrome`, `dark`, or a custom JSON file), WT-vs-mutant comparison diagrams, journal-width publication plates with AlphaFold 3 / Boltz / Chai-1 confidence overlays, and portable exporters:
+
+```bash
+# Render selected styles (or "all") in any color scheme
+pandappi 1BJ1.pdb --chains H L W --diagrams chord matrix sequence flow geometry energy section atlas hydration spectrum lattice --color-scheme colorblind -o ab_fig
+
+# Compare two structures (e.g., WT vs mutant or apo vs holo)
+pandappi wt.pdb --compare mutant.pdb --chains A N -o wt_vs_mut
+
+# Journal-width 4-panel publication plate (nature / jmc / acs / science / cell) + caption + AF3/Boltz/Chai confidence
+pandappi complex.pdb --pub-figure --journal nature --confidence summary_confidences.json -o fig1
+
+# Export offline draggable HTML network, editable LaTeX/TikZ, Vega-Lite v5, and Plotly
+pandappi 3l1p.pdb --export network tikz vega plotly -o dna_export
+```
+
+| Style / Mode | Flag | Description |
+|---|---|---|
+| Circos chord | `--diagrams chord` | Multi-chain interaction chord diagram (+ offline interactive HTML) |
+| Contact matrix | `--diagrams matrix` | Chain A × Chain B distance bubble matrix with marginal histograms |
+| Sequence track | `--diagrams sequence` | Collapsed multi-chain sequence tracks with 1-letter AA / 2-letter DNA codes |
+| Contact flow | `--diagrams flow` | Alluvial / Sankey flow (`Chain A → Interaction Type → Chain B`) |
+| Geometry check | `--diagrams geometry` | Contact distances vs. shaded canonical ideal ranges & outlier flags |
+| Energy attribution | `--diagrams energy` | Additive AMBER ff14SB / nucleic interface energy hotspots + pairwise heatmap (+ HTML) |
+| Tomographic section | `--diagrams section` | Rolling-probe (1.4 Å) Connolly SES cross-section & 1:1 Å longitudinal depth profile (+ HTML) |
+| Orthographic atlas | `--diagrams atlas` | 3-view locked XY/YZ/XZ architectural elevation blueprint + telemetry card (+ HTML) |
+| Hydration network | `--diagrams hydration` | 1st-shell bridging & 2nd-shell relay interfacial water network |
+| Biophysical spectrum | `--diagrams spectrum` | 5-track residue profile: contacts, ΔSASA vs clearance, geometry score, B-factor/pLDDT & unsatisfied polars (+ HTML) |
+| Cavity lattice | `--diagrams lattice` | 1 Å Cartesian LIGSITE-style PSP interfacial void lattice (dry vs hydrated) + energetic hotspots |
+| Difference map | `--compare OTHER` | Unified lost (blue), conserved (grey), and gained (orange) contact diff + mutation labels |
+| Publication plate | `--pub-figure` | Journal-width 4-panel plate + ready-to-paste manuscript caption |
+| Portable exports | `--export ...` | Zero-CDN draggable network HTML, LaTeX/TikZ `.tex`, Vega-Lite `.vl.json`, Plotly `.json`/`.html` |
 
 Python API for trajectories:
 

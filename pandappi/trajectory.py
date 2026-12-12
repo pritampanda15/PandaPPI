@@ -14,6 +14,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .rust_engine import run_rust_trajectory
+from .visualization.chord_diagram import create_chord_movie, draw_occupancy_chord
+from .visualization.colorschemes import load_color_scheme, theme_rc
 from .visualization.interaction_map import (
     BLUE,
     CHAIN_CYCLE,
@@ -37,6 +39,7 @@ def _draw_trajectory_timeline(
     output_file: str,
     title: Optional[str] = None,
     dpi: int = 300,
+    color_scheme=None,
 ) -> Optional[str]:
     """
     Render a Nature-style three-panel MD trajectory overview figure:
@@ -83,8 +86,9 @@ def _draw_trajectory_timeline(
         for s in snapshots
     ]
 
-    with plt.rc_context(NATURE_RC):
-        fig = plt.figure(figsize=(WIDTH * 1.45, 6.4), facecolor="white")
+    t_theme = load_color_scheme(color_scheme)
+    with plt.rc_context(theme_rc(t_theme)):
+        fig = plt.figure(figsize=(WIDTH * 1.45, 6.4), facecolor=t_theme["paper"])
         gs = fig.add_gridspec(
             2, 2,
             width_ratios=[1.0, 1.35],
@@ -167,10 +171,10 @@ def _draw_trajectory_timeline(
         suptitle = title or f"PandaPPI Trajectory Analysis ({len(times_ns):,} frames)"
         if snap_xs:
             suptitle += f" · {len(snap_xs)} exported snapshots (dotted red)"
-        fig.suptitle(suptitle, fontsize=9.0, fontweight="bold", y=0.96)
-        fig.savefig(output_file, dpi=dpi, facecolor="white")
+        fig.suptitle(suptitle, fontsize=9.0, fontweight="bold", y=0.96, color=t_theme["ink"])
+        fig.savefig(output_file, dpi=dpi, facecolor=t_theme["paper"])
         if output_file.lower().endswith(".png"):
-            fig.savefig(os.path.splitext(output_file)[0] + ".pdf", facecolor="white")
+            fig.savefig(os.path.splitext(output_file)[0] + ".pdf", facecolor=t_theme["paper"])
         plt.close(fig)
 
     logger.info("Trajectory timeline saved to: %s", output_file)
@@ -203,6 +207,9 @@ def analyze_md_trajectory(
     movie=False,
     movie_fps: int = 8,
     movie_frames: int = 80,
+    write_occupancy_chord: bool = False,
+    chord_movie=False,
+    color_scheme=None,
     snapshot_outputs: Optional[Sequence[str]] = None,
     dpi: int = 300,
 ) -> Dict:
@@ -236,7 +243,7 @@ def analyze_md_trajectory(
     os.makedirs(output_dir, exist_ok=True)
     snap_modes = set(snapshot_outputs or ())
     wants_snapshots = bool(snap_modes or every is not None or stride is not None)
-    need_fingerprints = bool(write_fingerprints or movie)
+    need_fingerprints = bool(write_fingerprints or movie or chord_movie)
 
     manifest = run_rust_trajectory(
         topology_file=topology_file,
@@ -342,6 +349,7 @@ def analyze_md_trajectory(
                     f"({manifest['complex_type']})"
                 ),
                 dpi=max(150, min(dpi, 300)),
+                color_scheme=color_scheme,
             )
         except Exception as exc:
             logger.warning("Could not draw trajectory timeline: %s", exc)
@@ -371,6 +379,7 @@ def analyze_md_trajectory(
                     n_frames=manifest["n_frames"],
                     time_span_ns=span if span > 1e-6 else None,
                     dpi=max(150, min(dpi, 300)),
+                    color_scheme=color_scheme,
                 )
                 if res_path:
                     occupancy_maps[pair] = res_path
@@ -405,6 +414,42 @@ def analyze_md_trajectory(
             short_chains=short_chains,
             chain_types=chain_types,
             title=f"PandaPPI MD Interface {pair} ({manifest['complex_type']})",
+            color_scheme=color_scheme,
+        )
+
+    # Multi-chain occupancy Circos chord diagram
+    occupancy_chord_file = None
+    if write_occupancy_chord and contact_occ_csv and os.path.isfile(contact_occ_csv):
+        try:
+            occupancy_chord_file = draw_occupancy_chord(
+                contact_occupancy_csv=contact_occ_csv,
+                output_file=os.path.join(output_dir, "trajectory_occupancy_chord.png"),
+                min_occupancy=min_occupancy,
+                title=f"PandaPPI MD Occupancy Chord — {os.path.basename(topology_file)}",
+                color_scheme=color_scheme,
+                dpi=max(150, min(dpi, 300)),
+            )
+        except Exception as exc:
+            logger.warning("Could not draw occupancy chord diagram: %s", exc)
+
+    # Animated multi-chain Circos chord movie
+    chord_movie_file = None
+    if chord_movie and fp_csv and contact_occ_csv and os.path.isfile(fp_csv):
+        cm_out = (
+            chord_movie
+            if isinstance(chord_movie, str)
+            else os.path.join(output_dir, "trajectory_chord_movie.gif")
+        )
+        chord_movie_file = create_chord_movie(
+            fingerprints_csv=fp_csv,
+            contact_occupancy_csv=contact_occ_csv,
+            output_file=cm_out,
+            summary_csv=manifest["summary_csv"],
+            fps=movie_fps,
+            max_frames=movie_frames,
+            min_occupancy=min_occupancy,
+            title=f"PandaPPI MD Circos Chord ({manifest['complex_type']})",
+            color_scheme=color_scheme,
         )
 
     return {
@@ -423,7 +468,9 @@ def analyze_md_trajectory(
         "manifest_json": manifest["manifest_json"],
         "timeline_png": timeline_png,
         "occupancy_maps": occupancy_maps,
+        "occupancy_chord": occupancy_chord_file,
         "movie_file": movie_file,
+        "chord_movie_file": chord_movie_file,
         "snapshots": rendered_snapshots,
         "output_dir": output_dir,
     }

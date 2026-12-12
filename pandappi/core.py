@@ -668,6 +668,293 @@ class PandaPPI:
         files.update({f"interface_{pair}": path for pair, path in maps.items()})
         return files
 
+    def create_diagrams(
+        self,
+        styles: Union[str, List[str]],
+        output_prefix: str = "pandappi",
+        color_scheme: Optional[Any] = None,
+        confidence_file: Optional[str] = None,
+        max_pairs: int = 6,
+        dpi: int = 300,
+    ) -> Dict[str, Any]:
+        """
+        Render one or more PandaPPI extended figure styles:
+          ``chord``, ``matrix``, ``sequence``, ``flow``, ``geometry``,
+          ``energy``, ``section``, ``atlas``, ``hydration``, ``spectrum``,
+          ``lattice``, or ``all``.
+        """
+        from .confidence import load_confidence
+        from .visualization import (
+            chord_diagram,
+            contact_plots,
+            energy_attribution,
+            hydration_map,
+            interface_lattice,
+            interface_section,
+            interface_spectrum,
+        )
+
+        ALL_STYLES = (
+            'chord', 'matrix', 'sequence', 'flow', 'geometry',
+            'energy', 'section', 'atlas', 'hydration', 'spectrum', 'lattice',
+        )
+        if isinstance(styles, str):
+            req = [s.strip().lower() for s in styles.split(',') if s.strip()]
+        else:
+            req = [str(s).strip().lower() for s in styles if str(s).strip()]
+        if 'all' in req:
+            req = list(ALL_STYLES)
+        else:
+            invalid = [s for s in req if s not in ALL_STYLES]
+            if invalid:
+                raise ValueError(f"Unknown diagram style(s): {', '.join(invalid)}. Valid: {', '.join(ALL_STYLES)}, all")
+
+        df = generator.create_interaction_report(self.interactions)
+        if df is None or df.empty:
+            return {}
+
+        name = os.path.splitext(os.path.basename(self.pdb_file))[0]
+        pairs = [(a, b) for a, b in interaction_map.chain_pairs(df) if a != b][:max_pairs]
+        conf = load_confidence(self.structure, confidence_file) if ('spectrum' in req or confidence_file) else None
+        out: Dict[str, Any] = {}
+
+        if 'chord' in req:
+            p = chord_diagram.draw_chord_diagram(
+                df, f"{output_prefix}_chord.png",
+                title=f"Interface Circos chord — {name}",
+                color_scheme=color_scheme, dpi=dpi,
+            )
+            if p:
+                out['chord'] = p
+        if 'sequence' in req:
+            p = contact_plots.draw_sequence_track(
+                self.structure, df, f"{output_prefix}_sequence.png",
+                title=f"Interface sequence track — {name}",
+                color_scheme=color_scheme, dpi=dpi,
+            )
+            if p:
+                out['sequence'] = p
+        if 'geometry' in req:
+            p = contact_plots.draw_geometry_check(
+                df, f"{output_prefix}_geometry.png",
+                title=f"Contact geometry check — {name}",
+                color_scheme=color_scheme, dpi=dpi,
+            )
+            if p:
+                out['geometry'] = p
+
+        for a, b in pairs:
+            tag = f"{a}-{b}"
+            if 'matrix' in req:
+                p = contact_plots.draw_contact_matrix(
+                    df, a, b, f"{output_prefix}_matrix_{tag}.png",
+                    title=f"Contact distance matrix — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"matrix_{tag}"] = p
+            if 'flow' in req:
+                p = contact_plots.draw_contact_flow(
+                    df, a, b, f"{output_prefix}_flow_{tag}.png",
+                    title=f"Interface contact flow — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"flow_{tag}"] = p
+            if 'energy' in req:
+                p = energy_attribution.draw_energy_attribution(
+                    self.structure, a, b, f"{output_prefix}_energy_{tag}.png",
+                    title=f"Additive interface energy — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"energy_{tag}"] = p
+            if 'section' in req:
+                p = interface_section.draw_interface_section(
+                    self.structure, df, a, b, f"{output_prefix}_section_{tag}.png",
+                    title=f"Interface tomographic section — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"section_{tag}"] = p
+            if 'atlas' in req:
+                p = interface_section.draw_interface_atlas(
+                    self.structure, df, a, b, f"{output_prefix}_atlas_{tag}.png",
+                    title=f"Interface orthographic atlas — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"atlas_{tag}"] = p
+            if 'hydration' in req:
+                p = hydration_map.draw_hydration_map(
+                    self.structure, df, a, b, f"{output_prefix}_hydration_{tag}.png",
+                    title=f"Interface hydration network — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"hydration_{tag}"] = p
+            if 'spectrum' in req:
+                p = interface_spectrum.draw_interface_spectrum(
+                    self.structure, df, a, b, f"{output_prefix}_spectrum_{tag}.png",
+                    buried=self.buried_surface(a, b),
+                    confidence=conf,
+                    title=f"Interface biophysical spectrum — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"spectrum_{tag}"] = p
+            if 'lattice' in req:
+                p = interface_lattice.draw_interface_lattice(
+                    self.structure, df, a, b, f"{output_prefix}_lattice_{tag}.png",
+                    title=f"Interface 1 Å cavity lattice — {name} ({tag})",
+                    color_scheme=color_scheme, dpi=dpi,
+                )
+                if p:
+                    out[f"lattice_{tag}"] = p
+
+        return out
+
+    def compare_with(
+        self,
+        other_pdb: str,
+        output_prefix: str = "pandappi",
+        chains: Optional[List[str]] = None,
+        distance_cutoff: float = 4.5,
+        include_intrachain: bool = False,
+        color_scheme: Optional[Any] = None,
+        max_pairs: int = 6,
+        dpi: int = 300,
+    ) -> Dict[str, str]:
+        """
+        Compare this structure's interfaces against ``other_pdb`` (e.g., WT vs mutant,
+        apo vs holo, or two conformations) and render difference diagrams per chain pair.
+        """
+        from .visualization import difference_diagram
+
+        other = PandaPPI(other_pdb, chains=chains if chains is not None else self.chains)
+        other.map_interactions(distance_cutoff=distance_cutoff, include_intrachain=include_intrachain)
+
+        df_a = generator.create_interaction_report(self.interactions)
+        df_b = generator.create_interaction_report(other.interactions)
+        if df_a is None:
+            df_a = pd.DataFrame(columns=['Interaction_Type', 'Chain1', 'Residue1', 'Atom1', 'Chain2', 'Residue2', 'Atom2', 'Distance_Å'])
+        if df_b is None:
+            df_b = pd.DataFrame(columns=['Interaction_Type', 'Chain1', 'Residue1', 'Atom1', 'Chain2', 'Residue2', 'Atom2', 'Distance_Å'])
+
+        pairs_a = [(a, b) for a, b in interaction_map.chain_pairs(df_a) if a != b] if not df_a.empty else []
+        pairs_b = [(a, b) for a, b in interaction_map.chain_pairs(df_b) if a != b] if not df_b.empty else []
+        all_pairs = list(dict.fromkeys(pairs_a + pairs_b))[:max_pairs]
+
+        label_a = os.path.splitext(os.path.basename(self.pdb_file))[0]
+        label_b = os.path.splitext(os.path.basename(other_pdb))[0]
+        out: Dict[str, str] = {}
+        for a, b in all_pairs:
+            p = difference_diagram.draw_difference_diagram(
+                df_a, df_b, a, b, f"{output_prefix}_diff_{a}-{b}.png",
+                label_a=label_a, label_b=label_b,
+                color_scheme=color_scheme, dpi=dpi,
+            )
+            if p:
+                out[f"{a}-{b}"] = p
+        return out
+
+    def create_pub_figure(
+        self,
+        output_prefix: str = "pandappi",
+        journal: str = "nature",
+        confidence_file: Optional[str] = None,
+        color_scheme: Optional[Any] = None,
+        max_pairs: int = 4,
+        dpi: int = 300,
+    ) -> Dict[str, Dict[str, str]]:
+        """
+        Render journal-width 4-panel publication plates + ready-to-paste manuscript captions
+        for the top chain-pair interfaces.
+        """
+        from .confidence import load_confidence
+        from .visualization import pub_figure
+
+        df = generator.create_interaction_report(self.interactions)
+        if df is None or df.empty:
+            return {}
+        name = os.path.splitext(os.path.basename(self.pdb_file))[0]
+        conf = load_confidence(self.structure, confidence_file)
+        pairs = [(a, b) for a, b in interaction_map.chain_pairs(df) if a != b][:max_pairs]
+        out: Dict[str, Dict[str, str]] = {}
+        for a, b in pairs:
+            res = pub_figure.draw_pub_figure(
+                self.structure, df, a, b,
+                f"{output_prefix}_pub_{journal.lower()}_{a}-{b}.png",
+                buried=self.buried_surface(a, b),
+                confidence=conf,
+                journal=journal,
+                structure_name=name,
+                color_scheme=color_scheme,
+                dpi=dpi,
+            )
+            if res:
+                out[f"{a}-{b}"] = res
+        return out
+
+    def export_extra(
+        self,
+        formats: Union[str, List[str]],
+        output_prefix: str = "pandappi",
+        color_scheme: Optional[Any] = None,
+        max_pairs: int = 4,
+    ) -> Dict[str, Any]:
+        """
+        Export portable interactive & publication representations:
+        ``network`` (offline draggable HTML), ``tikz`` (LaTeX/TikZ .tex),
+        ``vega`` (Vega-Lite v5 .vl.json), ``plotly`` (.plotly.json + .html), or ``all``.
+        """
+        from .visualization import exporters
+
+        ALL_FMTS = ('network', 'tikz', 'vega', 'plotly')
+        if isinstance(formats, str):
+            req = [f.strip().lower() for f in formats.split(',') if f.strip()]
+        else:
+            req = [str(f).strip().lower() for f in formats if str(f).strip()]
+        if 'all' in req:
+            req = list(ALL_FMTS)
+        else:
+            invalid = [f for f in req if f not in ALL_FMTS]
+            if invalid:
+                raise ValueError(f"Unknown export format(s): {', '.join(invalid)}. Valid: {', '.join(ALL_FMTS)}, all")
+
+        df = generator.create_interaction_report(self.interactions)
+        if df is None or df.empty:
+            return {}
+        name = os.path.splitext(os.path.basename(self.pdb_file))[0]
+        out: Dict[str, Any] = {}
+
+        if 'network' in req:
+            out['network'] = exporters.export_interactive_network_html(
+                df, f"{output_prefix}_network_interactive.html",
+                title=f"PandaPPI Interactive Network — {name}",
+                color_scheme=color_scheme,
+            )
+        if 'vega' in req:
+            out['vega'] = exporters.export_vega_lite(
+                df, f"{output_prefix}_contacts.vl.json",
+                title=f"PandaPPI Interface Contacts — {name}",
+                color_scheme=color_scheme,
+            )
+        if 'plotly' in req:
+            out['plotly'] = exporters.export_plotly(
+                df, f"{output_prefix}_contacts.plotly.json",
+                title=f"PandaPPI Interface Contacts — {name}",
+                color_scheme=color_scheme,
+            )
+        if 'tikz' in req:
+            pairs = [(a, b) for a, b in interaction_map.chain_pairs(df) if a != b][:max_pairs]
+            for a, b in pairs:
+                out[f"tikz_{a}-{b}"] = exporters.export_tikz(
+                    df, a, b, f"{output_prefix}_tikz_{a}-{b}.tex",
+                    color_scheme=color_scheme,
+                )
+        return out
+
     def sanitize_gml_attributes(self, graph):
         for node, attrs in graph.nodes(data=True):
             for key, value in attrs.items():

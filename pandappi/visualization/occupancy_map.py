@@ -29,6 +29,7 @@ import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
+from .colorschemes import load_color_scheme, theme_rc, type_style
 from .interaction_map import (
     CLASS_COLOR,
     INK,
@@ -168,9 +169,10 @@ def _select_pair_contacts(
     return kept, left_occ, right_occ, fallback
 
 
-def _draw_node(ax, x: float, y: float, res: str, occ_pct: float, ha: str = "center"):
+def _draw_node(ax, x: float, y: float, res: str, occ_pct: float, ha: str = "center", theme: Optional[Dict] = None):
+    t = load_color_scheme(theme)
     resname = res.split()[0]
-    fc = CLASS_COLOR.get(RESIDUE_CLASS.get(resname, "Other"), "#FFFFFF")
+    fc = t["class_fills"].get(RESIDUE_CLASS.get(resname, "Other"), t["panel"])
     hotspot = occ_pct >= 70.0
     text = f"{_short(res)}\n{occ_pct:.0f}%"
     ax.text(
@@ -181,18 +183,20 @@ def _draw_node(ax, x: float, y: float, res: str, occ_pct: float, ha: str = "cent
         va="center",
         fontsize=5.6,
         fontweight="bold",
+        color=t["ink"],
         linespacing=1.15,
         zorder=4,
         bbox=dict(
             boxstyle="round,pad=0.28",
             fc=fc,
-            ec=INK,
+            ec=t["edge"],
             lw=1.25 if hotspot else 0.45,
         ),
     )
 
 
-def _draw_occ_badge(ax, x: float, y: float, badge: str, occ_pct: float, color: str):
+def _draw_occ_badge(ax, x: float, y: float, badge: str, occ_pct: float, color: str, theme: Optional[Dict] = None):
+    t = load_color_scheme(theme)
     ax.text(
         x,
         y,
@@ -205,7 +209,7 @@ def _draw_occ_badge(ax, x: float, y: float, badge: str, occ_pct: float, color: s
         zorder=3,
         bbox=dict(
             boxstyle="round,pad=0.16",
-            fc="white",
+            fc=t["panel"],
             ec=color,
             lw=0.55,
             alpha=0.95,
@@ -317,11 +321,13 @@ def draw_interface_occupancy_map(
     time_span_ns: Optional[float] = None,
     title: Optional[str] = None,
     dpi: int = 300,
+    color_scheme=None,
 ) -> Optional[str]:
     """
     Draw a Dynamic 2D Interface Occupancy Map for chain pair ``chain_a``–``chain_b``.
     Saves PNG (plus editable PDF alongside it) or SVG if ``output_file`` ends in ``.svg``.
     """
+    t = load_color_scheme(color_scheme)
     rows = load_contact_occupancy(contact_occupancy_csv)
     contacts, left_occ, right_occ, fallback = _select_pair_contacts(
         rows, chain_a, chain_b, min_occupancy=min_occupancy, max_residues=max_residues
@@ -344,9 +350,9 @@ def draw_interface_occupancy_map(
         n_rows = layout["n_rows"]
         fig_h = max(3.6, min(8.2, n_rows * 0.44 + 1.5))
 
-    with plt.rc_context(NATURE_RC):
-        fig, ax = plt.subplots(figsize=(WIDTH, fig_h), facecolor="white")
-        ax.set_facecolor("white")
+    with plt.rc_context(theme_rc(t)):
+        fig, ax = plt.subplots(figsize=(WIDTH, fig_h), facecolor=t["paper"])
+        ax.set_facecolor(t["panel"])
 
         # Group contacts by (left, right) to fan out multi-type bonds neatly
         grouped = defaultdict(list)
@@ -374,7 +380,7 @@ def draw_interface_occupancy_map(
 
             for k, c in enumerate(grp):
                 occ = c["occ"]
-                color, ls, badge = _style_for(c["type"])
+                color, ls, badge = type_style(c["type"], t)
                 if c["type"] not in used_types:
                     used_types.append(c["type"])
 
@@ -392,25 +398,25 @@ def draw_interface_occupancy_map(
                 ax.plot(xs, ys, color=color, ls=ls, lw=lw, alpha=alpha, zorder=1)
 
                 j = int(len(s) * (0.28 + 0.44 * ((idx * 0.618 + k * 0.29) % 1.0)))
-                _draw_occ_badge(ax, xs[j], ys[j], badge, occ, color)
+                _draw_occ_badge(ax, xs[j], ys[j], badge, occ, color, theme=t)
 
         # Draw residue boxes
         if mode == "columns":
             for r, (x, y) in layout["left_xy"].items():
-                _draw_node(ax, x, y, r, left_occ.get(r, 0.0), ha="right")
+                _draw_node(ax, x, y, r, left_occ.get(r, 0.0), ha="right", theme=t)
             for r, (x, y) in layout["right_xy"].items():
-                _draw_node(ax, x, y, r, right_occ.get(r, 0.0), ha="left")
+                _draw_node(ax, x, y, r, right_occ.get(r, 0.0), ha="left", theme=t)
             t_a = f" ({ct[chain_a]})" if chain_a in ct else ""
             t_b = f" ({ct[chain_b]})" if chain_b in ct else ""
             ax.text(0.0, layout["n_rows"] + 0.12, f"Chain {chain_a}{t_a}",
-                    ha="right", va="bottom", fontsize=7, fontweight="bold")
+                    ha="right", va="bottom", fontsize=7, fontweight="bold", color=t["ink"])
             ax.text(1.0, layout["n_rows"] + 0.12, f"Chain {chain_b}{t_b}",
-                    ha="left", va="bottom", fontsize=7, fontweight="bold")
+                    ha="left", va="bottom", fontsize=7, fontweight="bold", color=t["ink"])
         else:
             for r, (x, y) in layout["left_xy"].items():
-                _draw_node(ax, x, y, r, left_occ.get(r, 0.0), ha="center")
+                _draw_node(ax, x, y, r, left_occ.get(r, 0.0), ha="center", theme=t)
             for r, (x, y) in layout["right_xy"].items():
-                _draw_node(ax, x, y, r, right_occ.get(r, 0.0), ha="center")
+                _draw_node(ax, x, y, r, right_occ.get(r, 0.0), ha="center", theme=t)
             cc = layout["centre_chain"]
             pc = layout["partner_chain"]
             ct_c = ct.get(cc, "peptide/nucleic")
@@ -418,7 +424,7 @@ def draw_interface_occupancy_map(
             ax.text(
                 0.0, 2.02,
                 f"Chain {pc} ({ct_p}) surrounding Chain {cc} ({ct_c} backbone)",
-                ha="center", va="bottom", fontsize=6.5, fontweight="bold",
+                ha="center", va="bottom", fontsize=6.5, fontweight="bold", color=t["ink"],
             )
 
         ax.set_xlim(*layout["xlim"])
@@ -436,14 +442,14 @@ def draw_interface_occupancy_map(
         else:
             sub_parts.append(f"occupancy >= {min_occupancy:.0f}%")
         header = title or f"Dynamic 2D Interface Occupancy Map  ·  {' · '.join(sub_parts)}"
-        fig.suptitle(header, fontsize=8.0, fontweight="bold", y=0.98)
+        fig.suptitle(header, fontsize=8.0, fontweight="bold", y=0.98, color=t["ink"])
 
         # Compact legend for interaction types + residue classes
         handles = []
-        for t in used_types:
-            col, ls, badge = _style_for(t)
-            handles.append(Line2D([0], [0], color=col, ls=ls, lw=1.4, label=f"{badge}  {t}"))
-        handles.append(Patch(fc="white", ec=INK, lw=1.25, label="Hotspot (>=70% occ.)"))
+        for ut in used_types:
+            col, ls, badge = type_style(ut, t)
+            handles.append(Line2D([0], [0], color=col, ls=ls, lw=1.4, label=f"{badge}  {ut}"))
+        handles.append(Patch(fc=t["panel"], ec=t["edge"], lw=1.25, label="Hotspot (>=70% occ.)"))
         ax.legend(
             handles=handles,
             loc="lower center",
@@ -457,9 +463,9 @@ def draw_interface_occupancy_map(
 
         fig.subplots_adjust(left=0.04, right=0.96, top=0.90, bottom=0.12)
         ext = os.path.splitext(output_file)[1].lower()
-        fig.savefig(output_file, dpi=dpi, facecolor="white")
+        fig.savefig(output_file, dpi=dpi, facecolor=t["paper"])
         if ext == ".png":
-            fig.savefig(os.path.splitext(output_file)[0] + ".pdf", facecolor="white")
+            fig.savefig(os.path.splitext(output_file)[0] + ".pdf", facecolor=t["paper"])
         plt.close(fig)
 
     logger.info("Interface occupancy map saved to: %s", output_file)

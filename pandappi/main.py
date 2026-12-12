@@ -67,6 +67,39 @@ def build_parser():
     out.add_argument('--export-vis', action='store_true',
                      help='Export scripts for PyMOL (.pml), ChimeraX (.cxc), Chimera (.cmd), VMD (.tcl) and Mol* (.molj)')
 
+    styles = parser.add_argument_group('Extended Figure Styles, Themes & Exporters')
+    styles.add_argument(
+        '--diagrams', nargs='+', metavar='STYLE',
+        choices=['chord', 'matrix', 'sequence', 'flow', 'geometry', 'energy',
+                 'section', 'atlas', 'hydration', 'spectrum', 'lattice', 'all'],
+        help='Extended publication diagram styles to render (one or more, or "all")',
+    )
+    styles.add_argument(
+        '--color-scheme', default=None, metavar='THEME',
+        help='Color theme: default, publication, colorblind, monochrome, dark, or path to a JSON theme file',
+    )
+    styles.add_argument(
+        '--compare', metavar='OTHER_PDB',
+        help='Compare interfaces against a second PDB/GRO structure (e.g. WT vs mutant) and render difference diagrams',
+    )
+    styles.add_argument(
+        '--pub-figure', action='store_true',
+        help='Generate journal-width 4-panel publication plate(s) + ready-to-paste manuscript caption(s)',
+    )
+    styles.add_argument(
+        '--journal', default='nature', choices=['nature', 'jmc', 'acs', 'science', 'cell'],
+        help='Journal preset width for --pub-figure (default: nature 183 mm)',
+    )
+    styles.add_argument(
+        '--confidence', metavar='JSON',
+        help='AlphaFold 3 / Boltz / Chai-1 confidence JSON (pLDDT, ipTM, pTM, PAE) for spectrum & pub-figure',
+    )
+    styles.add_argument(
+        '--export', nargs='+', metavar='FMT',
+        choices=['network', 'tikz', 'vega', 'plotly', 'all'],
+        help='Export portable formats: network (offline HTML), tikz (.tex), vega (.vl.json), plotly (.json/.html), or all',
+    )
+
     parser.add_argument('--distance-cutoff', type=float, default=4.5,
                         help='Distance cutoff for interaction detection (default: 4.5Å)')
     parser.add_argument('--include-intrachain', action='store_true', help='Include intra-chain interactions')
@@ -110,6 +143,10 @@ def build_parser():
                       help='Minimum contact occupancy (%%) shown on occupancy maps (default: 10.0)')
     traj.add_argument('--movie', nargs='?', const=True, default=False, metavar='FILE',
                       help='Render an animated 2D MD interface movie (.gif or .mp4)')
+    traj.add_argument('--occupancy-chord', action='store_true',
+                      help='Render a multi-chain MD occupancy-weighted Circos chord diagram (+ HTML)')
+    traj.add_argument('--chord-movie', nargs='?', const=True, default=False, metavar='FILE',
+                      help='Render an animated multi-chain MD Circos chord movie (.gif or .mp4)')
     traj.add_argument('--movie-fps', type=int, default=8, metavar='FPS',
                       help='Frames per second for --movie (default: 8)')
     traj.add_argument('--movie-frames', type=int, default=80, metavar='N',
@@ -175,6 +212,9 @@ def _run_trajectory_cli(args):
         movie=args.movie,
         movie_fps=args.movie_fps,
         movie_frames=args.movie_frames,
+        write_occupancy_chord=args.occupancy_chord,
+        chord_movie=args.chord_movie,
+        color_scheme=args.color_scheme,
         snapshot_outputs=snap_modes,
         dpi=args.dpi,
     )
@@ -193,8 +233,12 @@ def _run_trajectory_cli(args):
         print(f"  Timeline figure: {res['timeline_png']}")
     if res.get('occupancy_maps'):
         print(f"  Occupancy maps:  {len(res['occupancy_maps'])} interface map(s) under {outdir}")
+    if res.get('occupancy_chord'):
+        print(f"  Occupancy chord: {res['occupancy_chord']}")
     if res.get('movie_file'):
         print(f"  Contact movie:   {res['movie_file']}")
+    if res.get('chord_movie_file'):
+        print(f"  Chord movie:     {res['chord_movie_file']}")
     if res.get('snapshots'):
         print(f"  Snapshots:       {len(res['snapshots'])} exported under {os.path.join(outdir, 'snapshots')}")
     return 0
@@ -205,8 +249,8 @@ def main():
     parser = build_parser()
     args = parser.parse_args()
 
-    # Trajectory / multi-model mode triggered by --traj, --every, --stride, or --movie
-    if args.traj or args.every or args.stride is not None or args.movie:
+    # Trajectory / multi-model mode triggered by --traj, --every, --stride, --movie, or --chord-movie
+    if args.traj or args.every or args.stride is not None or args.movie or args.chord_movie or args.occupancy_chord:
         return _run_trajectory_cli(args)
 
     prefix = args.output
@@ -252,6 +296,45 @@ def main():
         print("\nExported visualization files:")
         for program, filename in vis_files.items():
             print(f" - {program}: {filename}")
+
+    if args.diagrams:
+        diag_files = analyzer.create_diagrams(
+            args.diagrams, output_prefix=prefix,
+            color_scheme=args.color_scheme, confidence_file=args.confidence,
+            dpi=args.dpi,
+        )
+        print(f"\nGenerated {len(diag_files)} extended diagram(s):")
+        for k, v in diag_files.items():
+            print(f" - {k}: {v}")
+
+    if args.compare:
+        diff_files = analyzer.compare_with(
+            args.compare, output_prefix=prefix,
+            chains=args.chains, distance_cutoff=args.distance_cutoff,
+            include_intrachain=args.include_intrachain,
+            color_scheme=args.color_scheme, dpi=args.dpi,
+        )
+        print(f"\nGenerated {len(diff_files)} interface difference diagram(s):")
+        for k, v in diff_files.items():
+            print(f" - {k}: {v}")
+
+    if args.pub_figure:
+        pub_files = analyzer.create_pub_figure(
+            output_prefix=prefix, journal=args.journal,
+            confidence_file=args.confidence, color_scheme=args.color_scheme,
+            dpi=args.dpi,
+        )
+        print(f"\nGenerated {len(pub_files)} publication plate(s) ({args.journal}):")
+        for pair, info in pub_files.items():
+            print(f" - {pair}: {info['figure']} (caption: {info['caption']})")
+
+    if args.export:
+        exp_files = analyzer.export_extra(
+            args.export, output_prefix=prefix, color_scheme=args.color_scheme,
+        )
+        print(f"\nExported {len(exp_files)} portable representation(s):")
+        for k, v in exp_files.items():
+            print(f" - {k}: {v}")
 
     if args.statistics or everything:
         stats = analyzer.get_interaction_statistics()
